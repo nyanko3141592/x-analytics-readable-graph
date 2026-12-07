@@ -45,3 +45,11 @@ URL クエリ例: `demo/demo.html?mode=clip&p=99&series=impressions&hover=180`
 - 認証情報・トークン・Cookie の参照／保存／出力なし
 - データはページが受け取った JSON の再利用のみ
 - **未検証範囲**: ログイン済みの実 X アナリティクス画面での API 傍受・描画は、開発環境から Chrome プロファイルへアクセスできず未実測（RECON.md 参照）。実 API 形状の揺れは汎用抽出で吸収する設計だが、本人環境での実画面確認が必要
+
+## English summary
+A Chrome extension that redraws X (Twitter) account analytics daily charts so a single viral day no longer crushes the rest of the year into invisibility. It intercepts the same JSON responses the analytics page itself loads (no data ever leaves the browser, no external libraries), extracts daily series, and renders them next to the original chart with switchable scales: log10, outlier clipping (P99 / P95), and the original linear scale. Other series such as follows can be selected when present in the page data.
+
+Install: open chrome://extensions, enable Developer mode, choose "Load unpacked", and select the extension/ folder. Then open x.com/i/account_analytics.
+
+## License
+MIT (see LICENSE)
