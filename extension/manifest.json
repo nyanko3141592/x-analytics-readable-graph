@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "X Analytics Readable Graph",
+  "version": "0.1.0",
+  "description": "X アナリティクスの日次グラフを、対数スケール／外れ値クリップで潰れず読める形に描き直す拡張。データは外部送信しません。",
+  "permissions": [],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://analytics.x.com/*",
+    "https://analytics.twitter.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://analytics.x.com/*",
+        "https://analytics.twitter.com/*"
+      ],
+      "js": ["src/inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://analytics.x.com/*",
+        "https://analytics.twitter.com/*"
+      ],
+      "js": ["src/series.js", "src/chart.js", "src/content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

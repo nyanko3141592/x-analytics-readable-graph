@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X Analytics Readable Graph - デモ</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  body { margin: 0; background: #000000; color: #e7e9ea; min-height: 100vh; padding: 24px 16px; }
+  .wrap { max-width: 780px; margin: 0 auto; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .note { color: #71767b; font-size: 12px; margin: 0 0 16px; }
+  .panel { background: #15202b; border: 1px solid rgba(231,233,234,0.18); border-radius: 12px; overflow: hidden; }
+  .header { padding: 8px 12px; background: #1c2733; border-bottom: 1px solid rgba(231,233,234,0.12); font-weight: 700; font-size: 12px; }
+  .body { padding: 10px 12px 12px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .seg { display: inline-flex; border: 1px solid rgba(231,233,234,0.25); border-radius: 6px; overflow: hidden; }
+  .seg button { background: transparent; border: none; color: #9aa4ae; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .seg button.active { background: #1d9bf0; color: #ffffff; font-weight: 700; }
+  .seg button:hover:not(.active) { background: rgba(231,233,234,0.08); color: #e7e9ea; }
+  select { background: #1c2733; color: #e7e9ea; border: 1px solid rgba(231,233,234,0.25); border-radius: 6px; padding: 4px 6px; font-size: 12px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 8px; color: #9aa4ae; font-size: 11px; }
+  .stats b { color: #e7e9ea; }
+  .stats .clipstat b { color: #f7a531; }
+  .chart-wrap { width: 100%; height: 320px; background: #10161d; border-radius: 8px; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>X Analytics Readable Graph — オフライン デモ</h1>
+  <p class="note">
+    合成データ（364日が1万前後 + 1日だけ2,000万のインプレッション / バズ日スパイク付きフォロー推移）を
+    X GraphQL 想定 JSON（ネスト metric_values 型）として <code>extractSeriesFromPayload</code> で抽出して表示。
+    URL クエリ: <code>?mode=log|clip|linear&amp;p=99|95&amp;series=impressions|follows&amp;hover=180</code>
+  </p>
+  <div class="panel">
+    <div class="header">X Analytics Readable Graph</div>
+    <div class="body">
+      <div class="controls">
+        <div class="seg" id="modeSeg">
+          <button data-mode="log">対数 (log10)</button>
+          <button data-mode="clip99">外れ値クリップ P99</button>
+          <button data-mode="clip95">外れ値クリップ P95</button>
+          <button data-mode="linear">元の線形</button>
+        </div>
+        <select id="seriesSelect"></select>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="chart-wrap"><canvas id="chart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<script src="../extension/src/series.js"></script>
+<script src="../extension/src/chart.js"></script>
+<script>
+(function () {
+  'use strict';
+  var S = window.XAnalyticsSeries;
+
+  // --- 合成データ: X GraphQL 想定 JSON（パターン2: ネスト metric_values 型） ---
+  function buildSyntheticPayload() {
+    var days = [];
+    var start = Date.UTC(2025, 0, 1);
+    for (var i = 0; i < 365; i++) {
+      var date = new Date(start + i * 86400000).toISOString().slice(0, 10);
+      var impressions = i === 180 ? 20000000 : 8000 + ((i * 37) % 4001);
+      // フォロー推移: 通常は 2〜12、バズ日にスパイク
+      var follows = i === 180 ? 4800 : 2 + ((i * 13) % 11);
+      days.push({
+        timestamp: { iso8601_time: date + 'T00:00:00.000Z' },
+        metric_values: [
+          { metric_type: 'Impressions', metric_value: String(impressions) },
+          { metric_type: 'Follows', metric_value: follows }
+        ]
+      });
+    }
+    return { data: { account_analytics: days } };
+  }
+
+  // --- 初期状態: URL クエリを反映 ---
+  var params = new URLSearchParams(window.location.search);
+  var state = {
+    mode: params.get('mode') || 'log',          // log | clip | linear
+    percentile: params.get('p') === '95' ? 95 : 99,
+    selectedId: params.get('series') || null,
+    hover: params.get('hover') !== null ? parseInt(params.get('hover'), 10) : -1
+  };
+  if (['log', 'clip', 'linear'].indexOf(state.mode) === -1) state.mode = 'log';
+
+  var seriesList = S.extractSeriesFromPayload(buildSyntheticPayload(), '/demo');
+  if (!state.selectedId || !seriesList.some(function (s) { return s.id === state.selectedId; })) {
+    state.selectedId = seriesList.length ? seriesList[0].id : null;
+  }
+
+  var chart = window.XAnalyticsChart.create(document.getElementById('chart'));
+  var seriesSelect = document.getElementById('seriesSelect');
+  var statsEl = document.getElementById('stats');
+  var modeSeg = document.getElementById('modeSeg');
+
+  seriesList.forEach(function (s) {
+    var opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = s.label + ' (' + s.points.length + '日)';
+    seriesSelect.appendChild(opt);
+  });
+
+  function currentSeries() {
+    return seriesList.find(function (s) { return s.id === state.selectedId; }) || seriesList[0];
+  }
+
+  function render() {
+    var s = currentSeries();
+    if (!s) return;
+    seriesSelect.value = s.id;
+    Array.prototype.forEach.call(modeSeg.querySelectorAll('button'), function (b) {
+      var key = state.mode === 'clip' ? 'clip' + state.percentile : state.mode;
+      b.classList.toggle('active', b.dataset.mode === key);
+    });
+    chart.setData({ points: s.points, mode: state.mode, percentile: state.percentile });
+    if (state.hover >= 0) chart.setHoverIndex(state.hover);
+
+    var st = S.computeStats(s.points);
+    var t = chart.getState().transform;
+    var html =
+      '<span>最大値 <b>' + S.formatCompactNumber(st.max) + '</b></span>' +
+      '<span>中央値 <b>' + S.formatCompactNumber(st.median) + '</b></span>' +
+      '<span>P99 <b>' + S.formatCompactNumber(st.p99) + '</b></span>' +
+      '<span>対象日数 <b>' + st.count + '</b></span>';
+    if (state.mode === 'clip' && t.clippedCount > 0) {
+      html += '<span class="clipstat">超過日数 <b>' + t.clippedCount + '日 (上限 ' +
+        S.formatCompactNumber(t.cap) + ')</b></span>';
+    }
+    statsEl.innerHTML = html;
+  }
+
+  modeSeg.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.mode === 'clip99') { state.mode = 'clip'; state.percentile = 99; }
+    else if (btn.dataset.mode === 'clip95') { state.mode = 'clip'; state.percentile = 95; }
+    else { state.mode = btn.dataset.mode; }
+    state.hover = -1;
+    render();
+  });
+  seriesSelect.addEventListener('change', function () {
+    state.selectedId = seriesSelect.value;
+    render();
+  });
+  window.addEventListener('resize', function () { chart.resize(); });
+
+  render();
+})();
+</script>
+</body>
+</html>
